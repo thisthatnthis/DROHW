@@ -2,50 +2,134 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=10, user-scalable=yes, viewport-fit=cover">
 <meta name="theme-color" content="#1f3864">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Drawing</title>
 <style>
-  html,body{margin:0;height:100%;background:#525659;font:14px -apple-system,Segoe UI,Arial,sans-serif}
-  .wrap{display:flex;flex-direction:column;height:100%;height:100dvh}
-  header{flex:none;display:flex;align-items:center;gap:10px;padding:8px 12px;padding-top:calc(8px + env(safe-area-inset-top));background:#1f3864;color:#fff}
+  html,body{margin:0;background:#525659;font:14px -apple-system,Segoe UI,Arial,sans-serif;-webkit-text-size-adjust:100%}
+  header{display:flex;align-items:center;gap:10px;padding:8px 12px;padding-top:calc(8px + env(safe-area-inset-top));background:#1f3864;color:#fff}
   header button,header a{flex:none;padding:8px 12px;border:0;border-radius:6px;background:#fff;color:#1f3864;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer}
   #title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-  .frame{flex:1;min-height:0;-webkit-overflow-scrolling:touch;overflow:auto}
-  iframe{width:100%;height:100%;border:0;background:#fff;display:block}
-  #err{display:none;color:#fff;padding:30px;text-align:center}
+  #pages{padding:6px 0 calc(6px + env(safe-area-inset-bottom))}
+  .page{position:relative;margin:0 auto 6px;background:#fff;width:100%}
+  .page canvas{display:block;width:100%;height:auto}
+  .page .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#888}
+  #msg{color:#fff;padding:30px 16px;text-align:center}
+  #msg a{color:#fff}
+  .hint{color:#ddd;font-size:12px;text-align:center;padding:4px 0 0}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <button type="button" id="back">&#9664; Back</button>
-    <span id="title"></span>
-    <a id="full" href="#">Full screen</a>
-  </header>
-  <div class="frame"><iframe id="pdf" title="Drawing"></iframe><div id="err">This drawing could not be found.</div></div>
-</div>
-<script>
-(function () {
-  var p = new URLSearchParams(location.search);
-  var f = p.get('f') || '';
-  var t = p.get('t') || 'Drawing';
-  document.getElementById('title').textContent = t;
-  document.title = t;
-  if (f.indexOf('_source/') !== 0 || f.indexOf('..') > -1) {
-    document.getElementById('pdf').style.display = 'none';
-    document.getElementById('err').style.display = 'block';
-  } else {
-    document.getElementById('pdf').src = f;
-    document.getElementById('full').href = f;
+<header>
+  <button type="button" id="back">&#9664; Back</button>
+  <span id="title"></span>
+  <a id="full" href="#">Open PDF</a>
+</header>
+<div class="hint" id="hint">Pinch to zoom &middot; double-tap to zoom in/out</div>
+<div id="msg">Loading drawing…</div>
+<div id="pages"></div>
+
+<script type="module">
+const p = new URLSearchParams(location.search);
+const f = p.get('f') || '';
+const t = p.get('t') || 'Drawing';
+const msg = document.getElementById('msg');
+const pagesEl = document.getElementById('pages');
+document.getElementById('title').textContent = t;
+document.title = t;
+
+document.getElementById('back').addEventListener('click', () => {
+  if (history.length > 1) history.back(); else location.href = './';
+});
+
+function fail(text) {
+  msg.style.display = 'block';
+  msg.innerHTML = text;
+}
+
+if (f.indexOf('_source/') !== 0 || f.indexOf('..') > -1) {
+  fail('This drawing could not be found.');
+} else {
+  document.getElementById('full').href = f;
+  start();
+}
+
+async function start() {
+  let pdfjs;
+  try {
+    pdfjs = await import('./lib/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL('lib/pdf.worker.min.mjs', location.href).href;
+  } catch (e) {
+    fail('Viewer could not load. <a href="' + f + '">Open the PDF directly</a>.');
+    return;
   }
-  document.getElementById('back').addEventListener('click', function () {
-    if (history.length > 1) history.back(); else location.href = './';
-  });
-})();
+
+  let pdf;
+  try {
+    pdf = await pdfjs.getDocument({ url: f, isEvalSupported: false }).promise;
+  } catch (e) {
+    fail('This drawing could not be opened' + (navigator.onLine ? '.' : ' – it has not been saved for offline use yet.'));
+    return;
+  }
+  msg.style.display = 'none';
+
+  // Render sharp enough to stay readable when pinch-zoomed, within iOS canvas limits
+  const MAX_PIXELS = 14000000;   // iOS limit is ~16.7 MP per canvas
+  const MAX_SIDE = 4096;
+  const dpr = window.devicePixelRatio || 1;
+  const cssWidth = Math.max(document.documentElement.clientWidth, 320);
+
+  const slots = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    const vp1 = page.getViewport({ scale: 1 });
+    const div = document.createElement('div');
+    div.className = 'page';
+    div.style.aspectRatio = vp1.width + ' / ' + vp1.height;
+    div.innerHTML = '<div class="ph">Page ' + n + '…</div>';
+    pagesEl.appendChild(div);
+    slots.push({ page, vp1, div, done: false });
+  }
+
+  async function render(s) {
+    if (s.done) return;
+    s.done = true;
+    let w = Math.min(cssWidth * dpr * 3, MAX_SIDE);
+    let scale = w / s.vp1.width;
+    if (s.vp1.height * scale > MAX_SIDE) scale = MAX_SIDE / s.vp1.height;
+    const px = s.vp1.width * scale * s.vp1.height * scale;
+    if (px > MAX_PIXELS) scale *= Math.sqrt(MAX_PIXELS / px);
+    const vp = s.page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(vp.width);
+    canvas.height = Math.floor(vp.height);
+    try {
+      await s.page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      s.div.innerHTML = '';
+      s.div.appendChild(canvas);
+    } catch (e) {
+      s.div.querySelector('.ph').textContent = 'Page could not be displayed';
+    }
+  }
+
+  // Render the first page now, the rest as they scroll into view
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (en.isIntersecting) {
+          const s = slots.find((x) => x.div === en.target);
+          if (s) { io.unobserve(en.target); render(s); }
+        }
+      });
+    }, { rootMargin: '600px 0px' });
+    slots.forEach((s) => io.observe(s.div));
+  } else {
+    for (const s of slots) await render(s);
+  }
+}
 </script>
 </body>
 </html>

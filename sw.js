@@ -1,7 +1,8 @@
 // OHW Library service worker
-var SHELL = 'ohw-shell-v1';
+var SHELL = 'ohw-shell-v2';
 var FILES = 'ohw-files';
 var SHELL_FILES = ['./', 'index.html', 'menu.html', 'viewer.html', 'app.js', 'manifest.webmanifest',
+  'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 
 self.addEventListener('install', function (e) {
