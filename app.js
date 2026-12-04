@@ -1,6 +1,7 @@
 // OHW Library app: loads menu.html, adds offline download and in-app drawing viewer
 (function () {
   var FILES = 'ohw-files';
+  var SKIP = '_source/01%20System%20Data/';   // Temperature Tension spreadsheets - not downloaded on mobile
   var menuEl = document.getElementById('menu');
   var txt = document.getElementById('offtxt');
   var btn = document.getElementById('offbtn');
@@ -40,6 +41,21 @@
     });
   }
 
+  // Remove the "Temperature Tension Spreadsheets" column from the System Data table
+  function removeTTColumn() {
+    var table = menuEl.querySelector('table.sd');
+    if (!table) return;
+    var idx = -1;
+    table.querySelectorAll('thead th').forEach(function (th, i) {
+      if (/temperature tension/i.test(th.textContent)) idx = i;
+    });
+    if (idx < 0) return;
+    table.querySelectorAll('tr').forEach(function (tr) {
+      var cell = tr.children[idx];
+      if (cell) cell.remove();
+    });
+  }
+
   function prepLinks() {
     var seen = {};
     menuEl.querySelectorAll('a[href^="_source/"]').forEach(function (a) {
@@ -50,6 +66,16 @@
       }
       a.removeAttribute('target');
       a.classList.add('ohw-file');
+      if (h.indexOf(SKIP) === 0) {
+        if (!a.nextElementSibling || !a.nextElementSibling.classList.contains('tag')) {
+          var tag = document.createElement('span');
+          tag.className = 'tag';
+          tag.textContent = 'online only';
+          a.insertAdjacentText('afterend', ' ');
+          a.parentNode.insertBefore(tag, a.nextSibling.nextSibling);
+        }
+        return;  // not part of the offline download
+      }
       var u = fullUrl(h);
       if (!seen[u]) { seen[u] = 1; urls.push(u); }
     });
@@ -145,6 +171,7 @@
   }
 
   loadMenu().then(function () {
+    removeTTColumn();
     prepLinks();
     restore();
     return checkSaved();
